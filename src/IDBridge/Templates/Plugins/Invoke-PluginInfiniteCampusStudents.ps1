@@ -1,5 +1,5 @@
 #Infinite Campus Student Plugin — IDBridge plugin template
-# TemplateVersion: 2
+# TemplateVersion: 3
 <#
 Shipped with the IDBridge module and copied to <RootPath>\Plugins by Install-IDBridge.
 A minimal starting point for pulling students from the Infinite Campus OneRoster API. Edit every
@@ -170,134 +170,144 @@ function Invoke-PluginInfiniteCampusStudents {
     catch { Throw "Error retrieving data from Infinite Campus: $($_)" }
 
 
+    $skippedCount = 0
     $dataNormalized = foreach ($item in $data) {
-        #[string] coercion: a tobedeleted student comes back with no roles/grades, and a
-        #$null would throw on the hashtable lookups below ('' falls through to the
-        #grade-not-found skip / building fallback instead)
-        $Grade = $null
-        $Grade = [string]$item.Grade
-
-        $building = $null
-        $schoolID = [string]$item.SchoolIdentifier
-        $building = if ($BuildingIDMapping.$($schoolID).Name) {
-            $BuildingIDMapping.$($schoolID).Name} else {$BuildingIDMapping."000".Name
-        }
-
-        # --- IsActive Property ---
-        $isActive = $null
-        #Check LastSeen Date against threshold for orphaned accounts
-        #Grade-12 students who disappear from the feed are (almost always) graduates — they get
-        #the longer $DaysLastSeenGraduate window so accounts survive into the summer
-        $daysLastSeenWindow = if ($Grade -eq '12') { $DaysLastSeenGraduate } else { $DaysLastSeen }
-        if (([datetime]$item.LastSeen) -ge (Get-Date).AddDays(-$($daysLastSeenWindow))) {
-            $isActive = $true
-        } else {
-            $isActive = $false
-        }
-
-        #A grade-12 past the normal window has graduated (or left) — relabel to GD so the
-        #record lands in the Grade-GD OU/groups for the rest of the grace window
-        if ($Grade -eq '12' -and ([datetime]$item.LastSeen) -lt (Get-Date).AddDays(-$($DaysLastSeen))) {
-            $Grade = 'GD'
-        }
-
-        #Check the Infinite Campus status/account flags — a withdrawn or disabled student
-        #should not wait out the DaysLastSeen window
-        if ($item.Status -ne 'active') {
-            $isActive = $false
-        }
-        if ("$($item.ActiveUserAccount)" -ne 'true') {
-            $isActive = $false
-        }
-        #An enrollment end date in the past means the student has left
-        if ($item.RoleEndDate -and ([datetime]$item.RoleEndDate) -lt (Get-Date).Date) {
-            $isActive = $false
-        }
-
-        #Check if Grade is in configuration and enabled
-        if (-not $GradeSettings.$($Grade)) {
-            $isActive = $false
-            Write-Log -Message ("Student: Grade " + $Grade + " not found in configuration file for PersonID: " + $item.LocalID + ". Disabling user from processing.") -Level Trace
-            Continue
-        }
-
-        if ($isActive -eq $true) {
-            $isActive = $GradeSettings.$($Grade).Provision
-        }
-
-
-
-        #Groups
-        # Determine automatic groups based on the student's building and grade
-        # The optional Get-CustomStudentGroups helper (bottom of this file) encodes your
-        # district's group policy.
-        $groupsAutomatic = $null
-        $groupsAutomatic = if (Test-Path Function:\Get-CustomStudentGroups) {
-            Get-CustomStudentGroups -building $building -grade $Grade
-        }
-
-        #Proposed Groups
-        $proposedGroupList = @()
-        if ($groupsAutomatic) {$proposedGroupList += $groupsAutomatic}
-
-
-
-
-        #AD Key Setup
-        $keyAD = $null
-        if ($gradeSettings.$($grade).AD.PasswordType -ne "API-PASSPHRASE") {
-            $keyAD = "$((New-Guid).Guid)"
-        }
-
-
-        #Key Setup Google
-        $keyGoogle = $null
-        if ($gradeSettings.$($grade).Google.PasswordType -ne "API-PASSPHRASE") {
-            $keyGoogle = "$((New-Guid).Guid)"
-        }
-
-
-
-        # --- Build the standardized source record via the module factory ---
-        $recordFields = @{
-            PersonID       = $item.LocalID
-            NameFirst      = Format-IDBridgeName $item.NameFirst
-            NameLast       = Format-IDBridgeName $item.NameLast
-            Username       = $item.LocalID
-            Building       = $building
-            JobTitle       = "Student - Grade $($Grade)"
-            Company        = $Company
-            Department     = "Grade-$($Grade)"
-            UPN            = "$($item.LocalID)@$($DomainName)"
-            PersonTypeID   = "1"
-            InternalID     = $item.InternalID
-            IDBActive      = $isActive
-            GroupsProposed = ($proposedGroupList | Select-Object -Unique)
-            PersonType     = "Student - Grade $($Grade)"
-
-            ProvisionAD               = [bool]$GradeSettings.$($Grade).AD.Provision
-            ProcessGroupsAD           = ($GradeSettings.$($Grade).AD.ProcessGroups -ne $false)
-            ADOrganizationalUnit      = "OU=Grade-$($Grade),OU=$($PersonTypeGeneric),$($ADUserRootOU)"
-            ADOrganizationalUnitTrash = "OU=$(Get-Date -Format yyyy),OU=$($PersonTypeGeneric),OU=Trash,$($ADUserRootOU)"
-            ADChangePasswordAtLogon   = $GradeSettings.$($Grade).AD.ChangePasswordAtLogon
-            ADPassphraseAPI           = if ($gradeSettings.$($grade).AD.PasswordType -eq "API-PASSPHRASE") { $PassphraseAPI } else { $null }
-            ADKey                     = if ($keyAD) { ConvertTo-SecureString -String $keyAD -AsPlainText -Force } else { $null }
-
-            ProvisionGoogle           = [bool]$GradeSettings.$($Grade).Google.Provision
-            ProcessGroupsGoogle       = ($GradeSettings.$($Grade).Google.ProcessGroups -ne $false)
-            GoogleOrganizationalUnit      = "$($GoogleUserRootOU)/$($PersonTypeGeneric)/Grade-$($Grade)"
-            GoogleOrganizationalUnitTrash = "/Trash/$($PersonTypeGeneric)/$(Get-Date -Format yyyy)"
-            GoogleChangePasswordAtLogon   = $GradeSettings.$($Grade).Google.ChangePasswordAtLogon
-            GooglePassphraseAPI           = if ($gradeSettings.$($grade).Google.PasswordType -eq "API-PASSPHRASE") { $PassphraseAPI } else { $null }
-            GoogleKey                     = if ($keyGoogle) { ConvertTo-SecureString -String $keyGoogle -AsPlainText -Force } else { $null }
-        }
-
+        #One student's bad data (a blank student number or name, a date that is not a date)
+        #skips just that student - the Warn names them to fix in Infinite Campus - instead of
+        #failing the whole run
         try {
+            #[string] coercion: a tobedeleted student comes back with no roles/grades, and a
+            #$null would throw on the hashtable lookups below ('' falls through to the
+            #grade-not-found skip / building fallback instead)
+            $Grade = $null
+            $Grade = [string]$item.Grade
+
+            $building = $null
+            $schoolID = [string]$item.SchoolIdentifier
+            $building = if ($BuildingIDMapping.$($schoolID).Name) {
+                $BuildingIDMapping.$($schoolID).Name} else {$BuildingIDMapping."000".Name
+            }
+
+            # --- IsActive Property ---
+            $isActive = $null
+            #Check LastSeen Date against threshold for orphaned accounts
+            #Grade-12 students who disappear from the feed are (almost always) graduates — they get
+            #the longer $DaysLastSeenGraduate window so accounts survive into the summer
+            $daysLastSeenWindow = if ($Grade -eq '12') { $DaysLastSeenGraduate } else { $DaysLastSeen }
+            if (([datetime]$item.LastSeen) -ge (Get-Date).AddDays(-$($daysLastSeenWindow))) {
+                $isActive = $true
+            } else {
+                $isActive = $false
+            }
+
+            #A grade-12 past the normal window has graduated (or left) — relabel to GD so the
+            #record lands in the Grade-GD OU/groups for the rest of the grace window
+            if ($Grade -eq '12' -and ([datetime]$item.LastSeen) -lt (Get-Date).AddDays(-$($DaysLastSeen))) {
+                $Grade = 'GD'
+            }
+
+            #Check the Infinite Campus status/account flags — a withdrawn or disabled student
+            #should not wait out the DaysLastSeen window
+            if ($item.Status -ne 'active') {
+                $isActive = $false
+            }
+            if ("$($item.ActiveUserAccount)" -ne 'true') {
+                $isActive = $false
+            }
+            #An enrollment end date in the past means the student has left
+            if ($item.RoleEndDate -and ([datetime]$item.RoleEndDate) -lt (Get-Date).Date) {
+                $isActive = $false
+            }
+
+            #Check if Grade is in configuration and enabled
+            if (-not $GradeSettings.$($Grade)) {
+                $isActive = $false
+                Write-Log -Message ("Student: Grade " + $Grade + " not found in configuration file for PersonID: " + $item.LocalID + ". Disabling user from processing.") -Level Trace
+                Continue
+            }
+
+            if ($isActive -eq $true) {
+                $isActive = $GradeSettings.$($Grade).Provision
+            }
+
+
+
+            #Groups
+            # Determine automatic groups based on the student's building and grade
+            # The optional Get-CustomStudentGroups helper (bottom of this file) encodes your
+            # district's group policy.
+            $groupsAutomatic = $null
+            $groupsAutomatic = if (Test-Path Function:\Get-CustomStudentGroups) {
+                Get-CustomStudentGroups -building $building -grade $Grade
+            }
+
+            #Proposed Groups
+            $proposedGroupList = @()
+            if ($groupsAutomatic) {$proposedGroupList += $groupsAutomatic}
+
+
+
+
+            #AD Key Setup
+            $keyAD = $null
+            if ($gradeSettings.$($grade).AD.PasswordType -ne "API-PASSPHRASE") {
+                $keyAD = "$((New-Guid).Guid)"
+            }
+
+
+            #Key Setup Google
+            $keyGoogle = $null
+            if ($gradeSettings.$($grade).Google.PasswordType -ne "API-PASSPHRASE") {
+                $keyGoogle = "$((New-Guid).Guid)"
+            }
+
+
+
+            # --- Build the standardized source record via the module factory ---
+            $recordFields = @{
+                PersonID       = $item.LocalID
+                NameFirst      = Format-IDBridgeName $item.NameFirst
+                NameLast       = Format-IDBridgeName $item.NameLast
+                Username       = $item.LocalID
+                Building       = $building
+                JobTitle       = "Student - Grade $($Grade)"
+                Company        = $Company
+                Department     = "Grade-$($Grade)"
+                UPN            = "$($item.LocalID)@$($DomainName)"
+                PersonTypeID   = "1"
+                InternalID     = $item.InternalID
+                IDBActive      = $isActive
+                GroupsProposed = ($proposedGroupList | Select-Object -Unique)
+                PersonType     = "Student - Grade $($Grade)"
+
+                ProvisionAD               = [bool]$GradeSettings.$($Grade).AD.Provision
+                ProcessGroupsAD           = ($GradeSettings.$($Grade).AD.ProcessGroups -ne $false)
+                ADOrganizationalUnit      = "OU=Grade-$($Grade),OU=$($PersonTypeGeneric),$($ADUserRootOU)"
+                ADOrganizationalUnitTrash = "OU=$(Get-Date -Format yyyy),OU=$($PersonTypeGeneric),OU=Trash,$($ADUserRootOU)"
+                ADChangePasswordAtLogon   = $GradeSettings.$($Grade).AD.ChangePasswordAtLogon
+                ADPassphraseAPI           = if ($gradeSettings.$($grade).AD.PasswordType -eq "API-PASSPHRASE") { $PassphraseAPI } else { $null }
+                ADKey                     = if ($keyAD) { ConvertTo-SecureString -String $keyAD -AsPlainText -Force } else { $null }
+
+                ProvisionGoogle           = [bool]$GradeSettings.$($Grade).Google.Provision
+                ProcessGroupsGoogle       = ($GradeSettings.$($Grade).Google.ProcessGroups -ne $false)
+                GoogleOrganizationalUnit      = "$($GoogleUserRootOU)/$($PersonTypeGeneric)/Grade-$($Grade)"
+                GoogleOrganizationalUnitTrash = "/Trash/$($PersonTypeGeneric)/$(Get-Date -Format yyyy)"
+                GoogleChangePasswordAtLogon   = $GradeSettings.$($Grade).Google.ChangePasswordAtLogon
+                GooglePassphraseAPI           = if ($gradeSettings.$($grade).Google.PasswordType -eq "API-PASSPHRASE") { $PassphraseAPI } else { $null }
+                GoogleKey                     = if ($keyGoogle) { ConvertTo-SecureString -String $keyGoogle -AsPlainText -Force } else { $null }
+            }
+
             New-IDBridgeSourceRecord @recordFields
         } catch {
-            Throw "Error creating source record for PersonID: $($item.LocalID) - $($item.NameFirst) $($item.NameLast) $($_)"
+            $skippedCount++
+            Write-Log -Message "Student: Skipping PersonID: $($item.LocalID) - $($item.NameFirst) $($item.NameLast) (Infinite Campus person ID: $($item.InternalID)). Could not build a source record: $($_)" -Level Warn
         }
+    }
 
+    #Skipping is for one student's bad data - when no student could be built at all the cause
+    #is not the data (e.g. an edit to this file), so fail the run
+    if ($skippedCount -gt 0 -and @($dataNormalized).Count -eq 0) {
+        Throw "No student source record could be built - $($skippedCount) students failed, see the Warn lines above"
     }
 
     return $dataNormalized

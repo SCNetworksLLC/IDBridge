@@ -7,6 +7,26 @@ a calendar scheme `YY.M.D.build` (see [CONTRIBUTING.md](CONTRIBUTING.md#versioni
 
 ## [Unreleased]
 
+## [26.12.7.0] - 2026-12-07
+
+### Fixed
+- **One person's bad source data no longer fails the whole run.** At a site, Infinite Campus
+  returned a student with no student number (the OneRoster `identifier`, used as the
+  PersonID); `New-IDBridgeSourceRecord` rejected the record and the plugin's re-throw ended
+  the run for every source, staff included (`Error creating source record for PersonID:  -
+  ... Cannot validate argument on parameter 'PersonID'`). The same held for a blank name and
+  for a date that is not a date (`RoleEndDate`, a GD student's `GradYr`, a staff
+  `TerminationDate`) in all three source templates. Each template now builds every person
+  inside a `try`: a person who can't be built is skipped with a `Warn` naming them (and their
+  Infinite Campus person ID / Skyward name ID) and the run goes on. Nothing is written for a
+  skipped person: an account already linked to them is left as it is and shows as an
+  orphan. When no one at all could be built, the plugin still throws, since the cause is then
+  not one person's data. Infinite Campus moves to `TemplateVersion: 3`, Skyward to
+  `TemplateVersion: 4` and the Google Sheet staff plugin to `TemplateVersion: 3`. An
+  installed copy is never overwritten: a district running one of these plugins applies the
+  change to its copy in `Plugins\` (`Install-IDBridge` points at the newer template). Tests
+  added for all three.
+
 ## [26.11.18.0] - 2026-11-18
 
 ### Added

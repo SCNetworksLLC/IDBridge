@@ -1,5 +1,5 @@
 #Spreadsheet Data Staff — IDBridge plugin template
-# TemplateVersion: 2
+# TemplateVersion: 3
 <#
 Shipped with the IDBridge module and copied to <RootPath>\Plugins by Install-IDBridge.
 Every placeholder value below must be edited for your district before enabling the plugin
@@ -99,88 +99,103 @@ function Invoke-PluginGSheetStaff {
     catch { Throw "Error retrieving data from Google Sheet: $($_)" }
 
 
+    $skippedCount = 0
     $dataNormalized = foreach ($item in $data) {
-        # --- IsActive Property ---
-        if ($item.TerminationDate -and ([datetime]$item.TerminationDate -lt (Get-Date))) {
-            $isActive = $false
-        } else {
-            $isActive = $true
-        }
-
-
-        # Groups
-        # Determine automatic groups based on PersonType
-        # The optional Get-CustomStaffGroups helper (bottom of this file) encodes your district's
-        # group policy — dynamic group assignment based on the person's role and location.
-        $groupsAutomatic = $null
-        $groupsAutomatic = if (Test-Path Function:\Get-CustomStaffGroups) {
-            Get-CustomStaffGroups -building $item.Building -personType $item.PersonType
-        }
-
-        #Proposed Groups
-        $proposedGroupList = @()
-        if ($groupsAutomatic) {$proposedGroupList += $groupsAutomatic}
-        if (-not [string]::IsNullOrEmpty($item.ApplicationGroups)) {$proposedGroupList += ($item.ApplicationGroups -split ",").trim()}
-        if (-not [string]::IsNullOrEmpty($item.EmailGroups)) {$proposedGroupList += ($item.EmailGroups -split ",").trim()}
-
-
-
-        #Key Setup AD
-        $keyAD = $null
-        if ($ADPasswordType -eq "Word") {
-            if ($item.Word) {
-                $keyAD = "$($ADPassPrefix)$($item.Word)"
+        #One person's bad data (a blank required field, a termination date that is not a date)
+        #skips just that person - the Warn names them to fix in the sheet - instead of failing
+        #the whole run
+        try {
+            # --- IsActive Property ---
+            if ($item.TerminationDate -and ([datetime]$item.TerminationDate -lt (Get-Date))) {
+                $isActive = $false
+            } else {
+                $isActive = $true
             }
-        } else {
-            $keyAD = "$((New-Guid).Guid)"
-        }
 
-        #Key Setup Google
-        $keyGoogle = $null
-        if ($GooglePasswordType -eq "Word") {
-            if ($item.Word) {
-                $keyGoogle = "$($GooglePassPrefix)$($item.Word)"
+
+            # Groups
+            # Determine automatic groups based on PersonType
+            # The optional Get-CustomStaffGroups helper (bottom of this file) encodes your district's
+            # group policy — dynamic group assignment based on the person's role and location.
+            $groupsAutomatic = $null
+            $groupsAutomatic = if (Test-Path Function:\Get-CustomStaffGroups) {
+                Get-CustomStaffGroups -building $item.Building -personType $item.PersonType
             }
-        } else {
-            $keyGoogle = "$((New-Guid).Guid)"
+
+            #Proposed Groups
+            $proposedGroupList = @()
+            if ($groupsAutomatic) {$proposedGroupList += $groupsAutomatic}
+            if (-not [string]::IsNullOrEmpty($item.ApplicationGroups)) {$proposedGroupList += ($item.ApplicationGroups -split ",").trim()}
+            if (-not [string]::IsNullOrEmpty($item.EmailGroups)) {$proposedGroupList += ($item.EmailGroups -split ",").trim()}
+
+
+
+            #Key Setup AD
+            $keyAD = $null
+            if ($ADPasswordType -eq "Word") {
+                if ($item.Word) {
+                    $keyAD = "$($ADPassPrefix)$($item.Word)"
+                }
+            } else {
+                $keyAD = "$((New-Guid).Guid)"
+            }
+
+            #Key Setup Google
+            $keyGoogle = $null
+            if ($GooglePasswordType -eq "Word") {
+                if ($item.Word) {
+                    $keyGoogle = "$($GooglePassPrefix)$($item.Word)"
+                }
+            } else {
+                $keyGoogle = "$((New-Guid).Guid)"
+            }
+
+
+
+
+            # --- Build the standardized source record via the module factory ---
+            $recordFields = @{
+                PersonID       = $item.PersonID
+                NameFirst      = $item.NameFirst
+                NameLast       = $item.NameLast
+                Username       = $item.Username
+                Building       = $item.Building
+                JobTitle       = $item.JobTitle
+                Company        = $Company
+                UPN            = "$($item.Username)@$($DomainName)"
+                PersonTypeID   = if ($item.PersonType -in $PersonTypeThree) { "3" } else { "2" }
+                IDBActive      = $isActive
+                GroupsProposed = ($proposedGroupList | Select-Object -Unique)
+                PersonType     = $item.PersonType
+
+                ProvisionAD               = $ADProvision
+                ProcessGroupsAD           = $ADProcessGroups
+                ADOrganizationalUnit      = "OU=$($item.PersonType),OU=$($PersonTypeGeneric),$($ADUserRootOU)"
+                ADOrganizationalUnitTrash = "OU=$(Get-Date -Format yyyy),OU=$($PersonTypeGeneric),OU=Trash,$($ADUserRootOU)"
+                ADChangePasswordAtLogon   = $ADChangePasswordAtLogon
+                ADPassphraseAPI           = if ($ADPasswordType -eq "API-PASSPHRASE") { $PassphraseAPI } else { $null }
+                ADKey                     = if ($keyAD) { ConvertTo-SecureString -String $keyAD -AsPlainText -Force } else { $null }
+
+                ProvisionGoogle           = $GoogleProvision
+                ProcessGroupsGoogle       = $GoogleProcessGroups
+                GoogleOrganizationalUnit      = "$($GoogleUserRootOU)/$($PersonTypeGeneric)/$($item.PersonType)"
+                GoogleOrganizationalUnitTrash = "/Trash/$($PersonTypeGeneric)/$(Get-Date -Format yyyy)"
+                GoogleChangePasswordAtLogon   = $GoogleChangePasswordAtLogon
+                GooglePassphraseAPI           = if ($GooglePasswordType -eq "API-PASSPHRASE") { $PassphraseAPI } else { $null }
+                GoogleKey                     = if ($keyGoogle) { ConvertTo-SecureString -String $keyGoogle -AsPlainText -Force } else { $null }
+            }
+
+            New-IDBridgeSourceRecord @recordFields
+        } catch {
+            $skippedCount++
+            Write-Log -Message "Staff: Skipping PersonID: $($item.PersonID) - $($item.NameFirst) $($item.NameLast). Could not build a source record: $($_)" -Level Warn
         }
+    }
 
-
-
-
-        # --- Build the standardized source record via the module factory ---
-        $recordFields = @{
-            PersonID       = $item.PersonID
-            NameFirst      = $item.NameFirst
-            NameLast       = $item.NameLast
-            Username       = $item.Username
-            Building       = $item.Building
-            JobTitle       = $item.JobTitle
-            Company        = $Company
-            UPN            = "$($item.Username)@$($DomainName)"
-            PersonTypeID   = if ($item.PersonType -in $PersonTypeThree) { "3" } else { "2" }
-            IDBActive      = $isActive
-            GroupsProposed = ($proposedGroupList | Select-Object -Unique)
-            PersonType     = $item.PersonType
-
-            ProvisionAD               = $ADProvision
-            ProcessGroupsAD           = $ADProcessGroups
-            ADOrganizationalUnit      = "OU=$($item.PersonType),OU=$($PersonTypeGeneric),$($ADUserRootOU)"
-            ADOrganizationalUnitTrash = "OU=$(Get-Date -Format yyyy),OU=$($PersonTypeGeneric),OU=Trash,$($ADUserRootOU)"
-            ADChangePasswordAtLogon   = $ADChangePasswordAtLogon
-            ADPassphraseAPI           = if ($ADPasswordType -eq "API-PASSPHRASE") { $PassphraseAPI } else { $null }
-            ADKey                     = if ($keyAD) { ConvertTo-SecureString -String $keyAD -AsPlainText -Force } else { $null }
-
-            ProvisionGoogle           = $GoogleProvision
-            ProcessGroupsGoogle       = $GoogleProcessGroups
-            GoogleOrganizationalUnit      = "$($GoogleUserRootOU)/$($PersonTypeGeneric)/$($item.PersonType)"
-            GoogleOrganizationalUnitTrash = "/Trash/$($PersonTypeGeneric)/$(Get-Date -Format yyyy)"
-            GoogleChangePasswordAtLogon   = $GoogleChangePasswordAtLogon
-            GooglePassphraseAPI           = if ($GooglePasswordType -eq "API-PASSPHRASE") { $PassphraseAPI } else { $null }
-            GoogleKey                     = if ($keyGoogle) { ConvertTo-SecureString -String $keyGoogle -AsPlainText -Force } else { $null }
-        }
-
-        New-IDBridgeSourceRecord @recordFields
+    #Skipping is for one person's bad data - when no one could be built at all the cause is
+    #not the data (e.g. an edit to this file), so fail the run
+    if ($skippedCount -gt 0 -and @($dataNormalized).Count -eq 0) {
+        Throw "No staff source record could be built - $($skippedCount) staff failed, see the Warn lines above"
     }
 
     return $dataNormalized
