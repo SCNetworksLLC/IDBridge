@@ -10,10 +10,12 @@
     looked up at write time and the decide phase / ReadOnly runs already logged exactly
     what would be removed.
 
-    Called by Invoke-IDBridge during the full deactivation (archive + move-to-trash) step —
-    NOT on a ForceDisable update. On by default; set Google.enableLicenseRemoval = $false
-    to disable. Every removed license is logged by SKU name; an error on one assignment
-    doesn't stop the rest.
+    Called by Invoke-IDBridge for the users Get-GoogleUsersToRemoveLicense selected —
+    accounts archived on an earlier run, never in the deactivate run itself and never on a
+    ForceDisable update. On by default; set Google.enableLicenseRemoval = $false to disable.
+    Every removed license is logged by SKU name; an error on one assignment doesn't stop the
+    rest, and its line carries Google's reason from the response body (e.g. which
+    precondition a 412 failed).
 
     Requires the https://www.googleapis.com/auth/apps.licensing scope (requested
     automatically while the feature is enabled) and the License Management privilege on
@@ -67,7 +69,11 @@ function Remove-IDBridgeGoogleUserLicense() {
             Write-Log -Message "Google: Removed license $skuLabel from $UserEmail"
         }
         catch {
-            Write-Log -Message "Google: Error removing license $skuLabel from $($UserEmail): $($_.Exception.Message)" -Level Error
+            #Google's reason (e.g. which precondition a 412 failed) is in the response body, not the exception
+            $errorMessage = $_.Exception.Message
+            $errorBody = $_.ErrorDetails.Message
+            $googleMessage = if ($errorBody) { try { ($errorBody | ConvertFrom-Json).error.message } catch { $errorBody } }
+            Write-Log -Message ("Google: Error removing license $skuLabel from $($UserEmail): $errorMessage $googleMessage").TrimEnd() -Level Error
         }
     }
 }

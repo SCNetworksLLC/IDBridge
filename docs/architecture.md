@@ -88,6 +88,7 @@ Invoke-IDBridge
        Get-GoogleOrgUnitsForProcessing                       │
        Get-GoogleUsersToUpdate                               │
        Get-GoogleUsersToDeactivate                           │
+       Get-GoogleUsersToRemoveLicense (license removal on)   │
        Get-GoogleUsersToCreate                               │
        Get-GoogleUserGroupsToUpdate (if group processing on) ┘
         │
@@ -111,8 +112,8 @@ Invoke-IDBridge
        [refresh group list if users created] → Add/Remove group membership
  11. EXECUTE Google changes  (only if Google.enabled AND Debug.readOnly = $false)
        New-IDBridgeGoogleOrgUnit → Update-IDBridgeGoogleUser (archive+trash deactivates) →
-       [per deactivated user: strip group memberships when enableGroupProcessingTrash,
-        then Remove-IDBridgeGoogleUserLicense when enableLicenseRemoval] →
+       [per deactivated user: strip group memberships when enableGroupProcessingTrash] →
+       Remove-IDBridgeGoogleUserLicense (users archived on an earlier run) →
        Update-IDBridgeGoogleUser (update/move/rename) → New-IDBridgeGoogleUser (create) →
        [refresh group list if users created] → Update-GoogleGroupMembers add/remove (batched)
         │
@@ -192,7 +193,7 @@ Don't collapse them — the license and reactivation behavior differs.
 
 | State | Set when | License effect | How it clears |
 |-------|----------|----------------|---------------|
-| **Archived** | Real deactivation — `IDBActive = false` OR `ProvisionGoogle = false` (staff left, student moved on). The trash-step write sets `archived = true`. | Base **Education Fundamentals** license self-releases (~24h → free Archived User license). Paid add-ons (Ed Standard/Plus, Teaching & Learning) are **not** released by archiving — `enableLicenseRemoval` removes those at the same step. | An active source row unarchives it (`Get-GoogleUsersToUpdate` sets `archived = false`) + reapplies name/OU/dept. |
+| **Archived** | Real deactivation — `IDBActive = false` OR `ProvisionGoogle = false` (staff left, student moved on). The trash-step write sets `archived = true`. | Base **Education Fundamentals** license self-releases (~24h → free Archived User license). Paid add-ons (Ed Standard/Plus, Teaching & Learning) are **not** released by archiving — `enableLicenseRemoval` removes those on a later run, once the account is archived (Google refuses the removal in an OU that auto-assigns the license, and right after the archive). | An active source row unarchives it (`Get-GoogleUsersToUpdate` sets `archived = false`) + reapplies name/OU/dept. |
 | **Suspended** | `ForceDisable` override only — a *temporary* block on an otherwise-active person (e.g. leave of absence). | None released — the user keeps every license. | Removing the override; the next run sets `suspended = false`. |
 | *(grandfathered)* Suspended | Accounts deactivated **before** 26.7.10.3, when deactivation suspended. | None (suspended users keep licenses). | Left as-is — the deactivate predicate treats suspended **or** archived as "already deactivated", so IDBridge never re-touches them. Convert in bulk from the Admin console if you want the license benefit. |
 

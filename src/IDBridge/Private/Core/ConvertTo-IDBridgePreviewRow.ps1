@@ -9,8 +9,8 @@ membership, per directory) into one flat row shape - Directory, Action, PersonID
 Account, Building, OrgUnit, Password, Changes - so the proposed run can be reviewed with
 Format-Table / Where-Object / Out-GridView without exporting anything. Rows are emitted
 per directory in the same order the apply phase would execute them (CreateOU, Deactivate,
-Update, Rename, Move, Create, GroupAdd, GroupRemove). Group changes emit one row per
-user+group pair.
+RemoveLicense (Google), Update, Rename, Move, Create, GroupAdd, GroupRemove). Group changes
+emit one row per user+group pair.
 
 The Password column is filled for Create rows only, and only when -ShowPasswords is set -
 the create splats' SecureStrings are decoded at emit time and never logged. Every list
@@ -48,6 +48,9 @@ Output of Get-GoogleUsersToUpdate.
 .PARAMETER GoogleUsersToDeactivate
 Output of Get-GoogleUsersToDeactivate.
 
+.PARAMETER GoogleUsersToRemoveLicense
+Output of Get-GoogleUsersToRemoveLicense.
+
 .PARAMETER GoogleUserGroupsToUpdate
 Output of Get-GoogleUserGroupsToUpdate (@{ Add; Remove }).
 
@@ -62,7 +65,7 @@ $rows = ConvertTo-IDBridgePreviewRow -SourceData $sourceData -ADUsersToCreate $A
 
 .NOTES
    Created by: Sam Cattanach
-   Modified: 2026-08-21
+   Modified: 2026-12-07
 #>
 function ConvertTo-IDBridgePreviewRow {
     [CmdletBinding()]
@@ -81,6 +84,7 @@ function ConvertTo-IDBridgePreviewRow {
         $GoogleUsersToCreate,
         $GoogleUsersToUpdate,
         $GoogleUsersToDeactivate,
+        $GoogleUsersToRemoveLicense,
         $GoogleUserGroupsToUpdate,
         $GoogleOrgUnitsToCreate
     )
@@ -210,15 +214,20 @@ function ConvertTo-IDBridgePreviewRow {
 
     foreach ($item in @($GoogleUsersToDeactivate)) {
         if ($null -eq $item) { continue }
-        $changes = 'Archive account; move to trash OU'
-        if ($item.GoogleCurrentLicenses) {
-            $skuNames = ($item.GoogleCurrentLicenses | ForEach-Object { if ($_.skuName) { $_.skuName } else { $_.skuId } }) -join ', '
-            $changes += "; removes licenses: $skuNames"
-        }
         $rows.Add([PSCustomObject]@{
             Directory = 'Google';            Action  = 'Deactivate'; PersonID = "$($item.PersonID)"
             Name      = & $recordName $item; Account = $item.UPN;    Building = $item.Building
-            OrgUnit   = $item.GoogleOrganizationalUnitTrash; Password = ''; Changes = $changes
+            OrgUnit   = $item.GoogleOrganizationalUnitTrash; Password = ''; Changes = 'Archive account; move to trash OU'
+        })
+    }
+
+    foreach ($item in @($GoogleUsersToRemoveLicense)) {
+        if ($null -eq $item) { continue }
+        $skuNames = ($item.GoogleCurrentLicenses | ForEach-Object { if ($_.skuName) { $_.skuName } else { $_.skuId } }) -join ', '
+        $rows.Add([PSCustomObject]@{
+            Directory = 'Google';            Action  = 'RemoveLicense'; PersonID = "$($item.PersonID)"
+            Name      = & $recordName $item; Account = $item.UPN;       Building = $item.Building
+            OrgUnit   = '';                  Password = '';             Changes  = $skuNames
         })
     }
 

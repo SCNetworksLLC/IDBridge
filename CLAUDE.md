@@ -107,8 +107,9 @@ logic gets tests alongside it.
    removes, or deactivate strips ever reach them.
    License removal is on when the key is absent (the shipped config template sets
    `Google.enableLicenseRemoval = $false`, so a scaffolded install starts with it off):
-   the user's assignments are discovered dynamically and removed only on the full
-   deactivate (trash) step, never on `ForceDisable`.
+   the user's assignments are discovered dynamically and removed on a run *after* the
+   deactivate (trash) step, once the account is archived (Google refuses the removal sooner),
+   never on `ForceDisable`.
 3. A run that can't authenticate to Google **fails at startup** (no silent degradation) —
    the Google key is the vault secret `GoogleAuth-ServiceAccount`, with no file fallback.
    Skip Google intentionally with `-SkipGoogle` or `GoogleToken.Enabled = $false`.

@@ -7,6 +7,28 @@ a calendar scheme `YY.M.D.build` (see [CONTRIBUTING.md](CONTRIBUTING.md#versioni
 
 ## [Unreleased]
 
+### Fixed
+- **Google paid licenses are removed on a run after the deactivation, so the removal no
+  longer fails.** The deactivate step archived the account, moved it to the trash OU and
+  removed its paid licenses (e.g. Education Plus) a second later. At a site every one of those
+  removals came back `412 (Precondition Failed)` since at least September, so each archived
+  account kept its paid seat: IDBridge never tried again, because an archived account leaves
+  the deactivate list. Removing the license by hand from a settled archived account worked,
+  and removing it before the move can't work while the account's OU auto-assigns the
+  license. The deactivate step now only archives and moves to trash. Every run, the new
+  internal `Get-GoogleUsersToRemoveLicense` selects the accounts that are inactive in source,
+  already **archived** and still holding a paid license, and the apply phase removes those
+  licenses; one that fails is selected again the next run. ReadOnly runs log them
+  (`Google: Proposed: Remove licenses from deactivated user ...`) and `-Preview` shows them as
+  `RemoveLicense` rows (the `Deactivate` row no longer lists licenses). Accounts suspended
+  before archiving existed stay grandfathered. A failed removal's error line now carries
+  Google's reason from the response body (e.g. which precondition a 412 failed). Tests added.
+
+  **Behavior change:** the first run after updating removes the paid licenses still held by
+  every archived account whose source record is inactive - at a site with this failure, the
+  students and staff archived since it began (a person deleted from the source has no record
+  and is not touched). Run `Invoke-IDBridge -Preview` first to see them.
+
 ## [26.12.7.0] - 2026-12-07
 
 ### Fixed
