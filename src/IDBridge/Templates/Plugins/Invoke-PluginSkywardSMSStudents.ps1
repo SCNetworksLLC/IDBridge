@@ -1,5 +1,5 @@
 #Skyward SMS Student Plugin — IDBridge plugin template
-# TemplateVersion: 3
+# TemplateVersion: 4
 <#
 Shipped with the IDBridge module and copied to <RootPath>\Plugins by Install-IDBridge.
 A minimal starting point for pulling students from the Skyward SMS OneRoster API. Edit every
@@ -175,134 +175,144 @@ function Invoke-PluginSkywardSMSStudents {
     }
 
 
+    $skippedCount = 0
     $dataNormalized = foreach ($item in $filteredData) {
-        $Grade = $null
-        $Grade = $item.GradeLevel
+        #One student's bad data (a blank DisplayId or name, a date that is not a date) skips
+        #just that student - the Warn names them to fix in Skyward - instead of failing the
+        #whole run
+        try {
+            $Grade = $null
+            $Grade = $item.GradeLevel
 
-        $building = $null
-        $building = if ($BuildingIDMapping.$($item.SchoolID).Name) {
-            $BuildingIDMapping.$($item.SchoolID).Name} else {$BuildingIDMapping."000".Name
-        }
+            $building = $null
+            $building = if ($BuildingIDMapping.$($item.SchoolID).Name) {
+                $BuildingIDMapping.$($item.SchoolID).Name} else {$BuildingIDMapping."000".Name
+            }
 
-        # --- IsActive Property ---
-        $isActive = $null
-        #Check LastSeen Date against threshold for orphaned accounts
-        if (([datetime]$item.LastSeen) -ge (Get-Date).AddDays(-$($DaysLastSeen))) {
-            $isActive = $true
-        } else {
-            $isActive = $false
-        }
-
-        #Graduated students: Skyward flips them to grade GD but keeps returning them — stay
-        #active until $GraduateActiveUntil of their graduation year, then deactivate
-        if ($Grade -eq 'GD') {
-            if (-not ($item.GradYr -and (Get-Date) -lt [datetime]"$($GraduateActiveUntil)/$($item.GradYr)")) {
+            # --- IsActive Property ---
+            $isActive = $null
+            #Check LastSeen Date against threshold for orphaned accounts
+            if (([datetime]$item.LastSeen) -ge (Get-Date).AddDays(-$($DaysLastSeen))) {
+                $isActive = $true
+            } else {
                 $isActive = $false
             }
-        }
 
-        #Check if Grade is in configuration and enabled
-        if (-not $GradeSettings.$($Grade)) {
-            $isActive = $false
-            Write-Log -Message ("Student: Grade " + $Grade + " not found in configuration file for PersonID: " + $item.DisplayID + ". Disabling user from processing.") -Level Trace
-            Continue
-        }
-
-        if ($isActive -eq $true) {
-            $isActive = $GradeSettings.$($Grade).Provision
-        }
-
-
-
-        #Groups
-        # Determine automatic groups based on the student's building and grade
-        # The optional Get-CustomStudentGroups helper (bottom of this file) encodes your
-        # district's group policy.
-        $groupsAutomatic = $null
-        $groupsAutomatic = if (Test-Path Function:\Get-CustomStudentGroups) {
-            Get-CustomStudentGroups -building $building -grade $Grade
-        }
-
-        #Proposed Groups
-        $proposedGroupList = @()
-        if ($groupsAutomatic) {$proposedGroupList += $groupsAutomatic}
-        if (-not [string]::IsNullOrEmpty($item.ApplicationGroups)) {$proposedGroupList += ($item.ApplicationGroups -split ",").trim()}
-        if (-not [string]::IsNullOrEmpty($item.EmailGroups)) {$proposedGroupList += ($item.EmailGroups -split ",").trim()}
-
-
-
-
-        #AD Key Setup
-        $keyAD = $null
-        if ($gradeSettings.$($grade).AD.PasswordType -eq "FSPIN") {
-            if ($item.FoodServiceKeyPadNumber) {
-                $keyAD = "$($gradeSettings.$($grade).AD.passPrefix)$($item.FoodServiceKeyPadNumber)"
+            #Graduated students: Skyward flips them to grade GD but keeps returning them — stay
+            #active until $GraduateActiveUntil of their graduation year, then deactivate
+            if ($Grade -eq 'GD') {
+                if (-not ($item.GradYr -and (Get-Date) -lt [datetime]"$($GraduateActiveUntil)/$($item.GradYr)")) {
+                    $isActive = $false
+                }
             }
-        } elseif ($gradeSettings.$($grade).AD.PasswordType -eq "Word") {
-            if ($item.Word) {
-                $keyAD = "$($gradeSettings.$($grade).AD.passPrefix)$($item.Word)"
+
+            #Check if Grade is in configuration and enabled
+            if (-not $GradeSettings.$($Grade)) {
+                $isActive = $false
+                Write-Log -Message ("Student: Grade " + $Grade + " not found in configuration file for PersonID: " + $item.DisplayID + ". Disabling user from processing.") -Level Trace
+                Continue
             }
-        } else {
-            $keyAD = "$((New-Guid).Guid)"
-        }
 
-
-        #Key Setup Google
-        $keyGoogle = $null
-        if ($gradeSettings.$($grade).Google.PasswordType -eq "FSPIN") {
-            if ($item.FoodServiceKeyPadNumber) {
-                $keyGoogle = "$($gradeSettings.$($grade).Google.passPrefix)$($item.FoodServiceKeyPadNumber)"
+            if ($isActive -eq $true) {
+                $isActive = $GradeSettings.$($Grade).Provision
             }
-        } elseif ($gradeSettings.$($grade).Google.PasswordType -eq "Word") {
-            if ($item.Word) {
-                $keyGoogle = "$($gradeSettings.$($grade).Google.passPrefix)$($item.Word)"
+
+
+
+            #Groups
+            # Determine automatic groups based on the student's building and grade
+            # The optional Get-CustomStudentGroups helper (bottom of this file) encodes your
+            # district's group policy.
+            $groupsAutomatic = $null
+            $groupsAutomatic = if (Test-Path Function:\Get-CustomStudentGroups) {
+                Get-CustomStudentGroups -building $building -grade $Grade
             }
-        } else {
-            $keyGoogle = "$((New-Guid).Guid)"
-        }
+
+            #Proposed Groups
+            $proposedGroupList = @()
+            if ($groupsAutomatic) {$proposedGroupList += $groupsAutomatic}
+            if (-not [string]::IsNullOrEmpty($item.ApplicationGroups)) {$proposedGroupList += ($item.ApplicationGroups -split ",").trim()}
+            if (-not [string]::IsNullOrEmpty($item.EmailGroups)) {$proposedGroupList += ($item.EmailGroups -split ",").trim()}
 
 
 
-        # --- Build the standardized source record via the module factory ---
-        $recordFields = @{
-            PersonID       = $item.DisplayId
-            NameFirst      = Format-IDBridgeName $item.FirstName
-            NameLast       = Format-IDBridgeName $item.LastName
-            Username       = $item.DisplayId
-            Building       = $building
-            JobTitle       = "Student - Grade $($Grade)"
-            Company        = $Company
-            Department     = "Grade-$($Grade)"
-            UPN            = "$($item.DisplayId)@$($DomainName)"
-            PersonTypeID   = "1"
-            InternalID     = $item.NameId
-            IDBActive      = $isActive
-            GroupsProposed = ($proposedGroupList | Select-Object -Unique)
-            PersonType     = "Student - Grade $($Grade)"
 
-            ProvisionAD               = [bool]$GradeSettings.$($Grade).AD.Provision
-            ProcessGroupsAD           = ($GradeSettings.$($Grade).AD.ProcessGroups -ne $false)
-            ADOrganizationalUnit      = "OU=Grade-$($Grade),OU=$($PersonTypeGeneric),$($ADUserRootOU)"
-            ADOrganizationalUnitTrash = "OU=$(Get-Date -Format yyyy),OU=$($PersonTypeGeneric),OU=Trash,$($ADUserRootOU)"
-            ADChangePasswordAtLogon   = $GradeSettings.$($Grade).AD.ChangePasswordAtLogon
-            ADPassphraseAPI           = if ($gradeSettings.$($grade).AD.PasswordType -eq "API-PASSPHRASE") { $PassphraseAPI } else { $null }
-            ADKey                     = if ($keyAD) { ConvertTo-SecureString -String $keyAD -AsPlainText -Force } else { $null }
+            #AD Key Setup
+            $keyAD = $null
+            if ($gradeSettings.$($grade).AD.PasswordType -eq "FSPIN") {
+                if ($item.FoodServiceKeyPadNumber) {
+                    $keyAD = "$($gradeSettings.$($grade).AD.passPrefix)$($item.FoodServiceKeyPadNumber)"
+                }
+            } elseif ($gradeSettings.$($grade).AD.PasswordType -eq "Word") {
+                if ($item.Word) {
+                    $keyAD = "$($gradeSettings.$($grade).AD.passPrefix)$($item.Word)"
+                }
+            } else {
+                $keyAD = "$((New-Guid).Guid)"
+            }
 
-            ProvisionGoogle           = [bool]$GradeSettings.$($Grade).Google.Provision
-            ProcessGroupsGoogle       = ($GradeSettings.$($Grade).Google.ProcessGroups -ne $false)
-            GoogleOrganizationalUnit      = "$($GoogleUserRootOU)/$($PersonTypeGeneric)/Grade-$($Grade)"
-            GoogleOrganizationalUnitTrash = "/Trash/$($PersonTypeGeneric)/$(Get-Date -Format yyyy)"
-            GoogleChangePasswordAtLogon   = $GradeSettings.$($Grade).Google.ChangePasswordAtLogon
-            GooglePassphraseAPI           = if ($gradeSettings.$($grade).Google.PasswordType -eq "API-PASSPHRASE") { $PassphraseAPI } else { $null }
-            GoogleKey                     = if ($keyGoogle) { ConvertTo-SecureString -String $keyGoogle -AsPlainText -Force } else { $null }
-        }
 
-        try {
+            #Key Setup Google
+            $keyGoogle = $null
+            if ($gradeSettings.$($grade).Google.PasswordType -eq "FSPIN") {
+                if ($item.FoodServiceKeyPadNumber) {
+                    $keyGoogle = "$($gradeSettings.$($grade).Google.passPrefix)$($item.FoodServiceKeyPadNumber)"
+                }
+            } elseif ($gradeSettings.$($grade).Google.PasswordType -eq "Word") {
+                if ($item.Word) {
+                    $keyGoogle = "$($gradeSettings.$($grade).Google.passPrefix)$($item.Word)"
+                }
+            } else {
+                $keyGoogle = "$((New-Guid).Guid)"
+            }
+
+
+
+            # --- Build the standardized source record via the module factory ---
+            $recordFields = @{
+                PersonID       = $item.DisplayId
+                NameFirst      = Format-IDBridgeName $item.FirstName
+                NameLast       = Format-IDBridgeName $item.LastName
+                Username       = $item.DisplayId
+                Building       = $building
+                JobTitle       = "Student - Grade $($Grade)"
+                Company        = $Company
+                Department     = "Grade-$($Grade)"
+                UPN            = "$($item.DisplayId)@$($DomainName)"
+                PersonTypeID   = "1"
+                InternalID     = $item.NameId
+                IDBActive      = $isActive
+                GroupsProposed = ($proposedGroupList | Select-Object -Unique)
+                PersonType     = "Student - Grade $($Grade)"
+
+                ProvisionAD               = [bool]$GradeSettings.$($Grade).AD.Provision
+                ProcessGroupsAD           = ($GradeSettings.$($Grade).AD.ProcessGroups -ne $false)
+                ADOrganizationalUnit      = "OU=Grade-$($Grade),OU=$($PersonTypeGeneric),$($ADUserRootOU)"
+                ADOrganizationalUnitTrash = "OU=$(Get-Date -Format yyyy),OU=$($PersonTypeGeneric),OU=Trash,$($ADUserRootOU)"
+                ADChangePasswordAtLogon   = $GradeSettings.$($Grade).AD.ChangePasswordAtLogon
+                ADPassphraseAPI           = if ($gradeSettings.$($grade).AD.PasswordType -eq "API-PASSPHRASE") { $PassphraseAPI } else { $null }
+                ADKey                     = if ($keyAD) { ConvertTo-SecureString -String $keyAD -AsPlainText -Force } else { $null }
+
+                ProvisionGoogle           = [bool]$GradeSettings.$($Grade).Google.Provision
+                ProcessGroupsGoogle       = ($GradeSettings.$($Grade).Google.ProcessGroups -ne $false)
+                GoogleOrganizationalUnit      = "$($GoogleUserRootOU)/$($PersonTypeGeneric)/Grade-$($Grade)"
+                GoogleOrganizationalUnitTrash = "/Trash/$($PersonTypeGeneric)/$(Get-Date -Format yyyy)"
+                GoogleChangePasswordAtLogon   = $GradeSettings.$($Grade).Google.ChangePasswordAtLogon
+                GooglePassphraseAPI           = if ($gradeSettings.$($grade).Google.PasswordType -eq "API-PASSPHRASE") { $PassphraseAPI } else { $null }
+                GoogleKey                     = if ($keyGoogle) { ConvertTo-SecureString -String $keyGoogle -AsPlainText -Force } else { $null }
+            }
+
             New-IDBridgeSourceRecord @recordFields
         } catch {
-            Throw "Error creating source record for PersonID: $($item.DisplayId) - $($item.FirstName) $($item.LastName) $($_)"
+            $skippedCount++
+            Write-Log -Message "Student: Skipping PersonID: $($item.DisplayId) - $($item.FirstName) $($item.LastName) (Skyward name ID: $($item.NameId)). Could not build a source record: $($_)" -Level Warn
         }
+    }
 
+    #Skipping is for one student's bad data - when no student could be built at all the cause
+    #is not the data (e.g. an edit to this file), so fail the run
+    if ($skippedCount -gt 0 -and @($dataNormalized).Count -eq 0) {
+        Throw "No student source record could be built - $($skippedCount) students failed, see the Warn lines above"
     }
 
     return $dataNormalized

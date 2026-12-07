@@ -108,6 +108,14 @@ rules the factory can't enforce on its own:
 - same for the `Google*` fields.
 
 Building records through `New-IDBridgeSourceRecord` makes most of this pass automatically.
+
+The shipped source templates build each person's record inside a `try`, so one person's bad
+data (a blank PersonID or name the factory rejects, a date that is not a date) skips just
+that person with a `Warn` naming them, and the run goes on with the rest. Nothing is written
+for a skipped person: an account already linked to them is left as it is and shows as an
+orphan. When no one at all could be built, the plugin throws — the cause is then not one
+person's data but something like an edit to the plugin file.
+
 Override plugins are **not** run through this — they self-validate (see
 `Invoke-PluginStaffOverride`).
 
@@ -346,6 +354,8 @@ versions wrote from `Invoke-IDBridge` itself.
 2. Pull config/secrets via `Get-IDBridgeConfig`; log via `Write-Log`.
 3. Return an array of `[PSCustomObject]` matching the schema above (Source) or override schema.
    PostRun plugins return nothing — their value is their side effect (report/POST/export).
+   For a Source plugin, build each person inside a `try`/`catch` that logs a `Warn` and skips
+   that person, so one bad row can't fail the run (see the shipped source templates).
 4. Register it in `IDBridgeConfig.psd1` `Plugins` with `Enabled`, `Type`, and `Function`.
 5. Test with `Invoke-IDBridge -ReadOnly -TraceLogging` and inspect the log + change lists
    before enabling writes.
