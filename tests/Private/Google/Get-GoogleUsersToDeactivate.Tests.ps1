@@ -50,21 +50,6 @@ Describe 'Get-GoogleUsersToDeactivate' {
         }
     }
 
-    It 'logs the paid licenses the deactivation will remove, by name (falling back to skuId)' {
-        $licenses = @(
-            [PSCustomObject]@{ skuName = 'Education Plus'; skuId = 'sku-1' }
-            [PSCustomObject]@{ skuId = 'sku-2' }   # no name known - the id is logged instead
-        )
-        $records = @(New-TestSourceRecord -IDBActive $false -GoogleObject (New-TestGoogleUser) -GoogleCurrentLicenses $licenses)
-
-        InModuleScope IDBridge -Parameters @{ records = $records } {
-            Mock Write-Log {}
-            Get-GoogleUsersToDeactivate -UserList $records | Out-Null
-
-            Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -like '*will remove licenses from 10001: Education Plus, sku-2*' }
-        }
-    }
-
     It 'flags a name-matched account whose externalId is not set yet' {
         # Matched by UPN+name: the Google account has no personID externalId, so the
         # deactivate step must also set it or the account is re-matched every run.

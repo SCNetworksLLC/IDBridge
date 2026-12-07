@@ -99,21 +99,27 @@ Describe 'ConvertTo-IDBridgePreviewRow' {
         }
     }
 
-    It 'emits Google rows, including the license impact on deactivations' {
+    It 'emits Google rows, with a deactivated user''s paid licenses on their own RemoveLicense row' {
         $licenses = @([PSCustomObject]@{ skuName = 'Education Plus'; skuId = 'sku-1' })
         $records = @(New-TestSourceRecord -IDBActive $false -GoogleCurrentLicenses $licenses)
+        $archived = @(New-TestSourceRecord -PersonID '10003' -UPN 'gone@example.org' -IDBActive $false -GoogleCurrentLicenses $licenses)
         $gCreate = @([PSCustomObject]@{ UPN = 'new@example.org'; PersonID = '10002'; Splat = @{ PrimaryEmail = 'new@example.org'; FirstName = 'New'; LastName = 'Hire'; Building = 'Main'; OrgUnitPath = '/Staff'; Password = 'x' } })
 
-        InModuleScope IDBridge -Parameters @{ records = $records; gCreate = $gCreate } {
+        InModuleScope IDBridge -Parameters @{ records = $records; archived = $archived; gCreate = $gCreate } {
             $rows = ConvertTo-IDBridgePreviewRow -SourceData $records `
-                -GoogleOrgUnitsToCreate @('/New') -GoogleUsersToDeactivate $records -GoogleUsersToCreate $gCreate
+                -GoogleOrgUnitsToCreate @('/New') -GoogleUsersToDeactivate $records -GoogleUsersToRemoveLicense $archived -GoogleUsersToCreate $gCreate
 
-            $rows.Action | Should -Be @('CreateOU', 'Deactivate', 'Create')
+            $rows.Action | Should -Be @('CreateOU', 'Deactivate', 'RemoveLicense', 'Create')
             $rows | ForEach-Object { $_.Directory | Should -Be 'Google' }
 
             $deactivate = $rows | Where-Object Action -EQ 'Deactivate'
             $deactivate.OrgUnit | Should -Be '/Trash'
-            $deactivate.Changes | Should -Be 'Archive account; move to trash OU; removes licenses: Education Plus'
+            $deactivate.Changes | Should -Be 'Archive account; move to trash OU'
+
+            $removeLicense = $rows | Where-Object Action -EQ 'RemoveLicense'
+            $removeLicense.PersonID | Should -Be '10003'
+            $removeLicense.Account | Should -Be 'gone@example.org'
+            $removeLicense.Changes | Should -Be 'Education Plus'
 
             $create = $rows | Where-Object Action -EQ 'Create'
             $create.Name | Should -Be 'New Hire'

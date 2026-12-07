@@ -87,7 +87,7 @@ Invoke-IDBridge -Preview -ShowPasswords | Where-Object Action -eq 'Create' | For
 
 .NOTES
    Created by: Sam Cattanach
-   Modified: 2026-11-17
+   Modified: 2026-12-07
 #>
 function Invoke-IDBridge {
     [CmdletBinding()]
@@ -280,6 +280,10 @@ function Invoke-IDBridge {
             $GoogleUsersToUpdate = Get-GoogleUsersToUpdate -UserList $sourceData -LookupByID $googleData.LookupByID -GoogleUsers $googleData.Users
             #Users to Deactivate
             $GoogleUsersToDeactivate = Get-GoogleUsersToDeactivate -UserList $sourceData
+            #Archived users still holding paid licenses (removed a run after the deactivation; on by default)
+            if ($IDConfig.Google.enableLicenseRemoval -ne $false) {
+                $GoogleUsersToRemoveLicense = Get-GoogleUsersToRemoveLicense -UserList $sourceData
+            }
             #Users to Create
             $GoogleUsersToCreate = Get-GoogleUsersToCreate -UserList $sourceData -GoogleUsers $googleData.Users
             #Groups to Update
@@ -361,6 +365,7 @@ function Invoke-IDBridge {
                 $previewSplat.GoogleUsersToCreate      = $GoogleUsersToCreate
                 $previewSplat.GoogleUsersToUpdate      = $GoogleUsersToUpdate
                 $previewSplat.GoogleUsersToDeactivate  = $GoogleUsersToDeactivate
+                $previewSplat.GoogleUsersToRemoveLicense = $GoogleUsersToRemoveLicense
                 $previewSplat.GoogleUserGroupsToUpdate = $GoogleUserGroupsToUpdate
                 $previewSplat.GoogleOrgUnitsToCreate   = $GoogleOrgUnitsForProcessing
             }
@@ -540,9 +545,9 @@ function Invoke-IDBridge {
                 }
             }
 
-            #Disable Users (archive + move to trash sent as one batch; groups/licenses follow per user)
+            #Disable Users (archive + move to trash sent as one batch; groups follow per user)
             #Archiving (not suspending) self-releases the base Education Fundamentals license;
-            #paid add-on licenses are removed below. Pre-archive suspended users are grandfathered.
+            #paid add-on licenses are removed on a later run (below). Pre-archive suspended users are grandfathered.
             $googleBatchRequests = @()
             $identityMap = @{}
             foreach ($item in $GoogleUsersToDeactivate) {
@@ -573,7 +578,7 @@ function Invoke-IDBridge {
                 Add-IDBridgeGoogleBatchResult -Action Deactivate -Requests $googleBatchRequests -Responses $batchResponses -IdentityMap $identityMap
             }
 
-            #Strip group memberships on deactivate (batched) and remove licenses
+            #Strip group memberships on deactivate (batched)
             #Groups are stripped only while group processing is live (enabled + Trash, not WhatIf)
             #and the user hasn't opted out (ProcessGroupsGoogle = $false) - same gate as AD
             $googleGroupTrashEnabled = ($IDConfig.Google.enableGroupProcessing -eq $true -and $IDConfig.Google.enableGroupProcessingTrash -eq $true -and $IDConfig.Google.enableGroupProcessingWhatIf -ne $true)
@@ -593,15 +598,18 @@ function Invoke-IDBridge {
                         }
                     }
                 }
-
-                #Remove licenses (full deactivate path only, never on ForceDisable updates; on by default)
-                if ($IDConfig.Google.enableLicenseRemoval -ne $false) {
-                    Remove-IDBridgeGoogleUserLicense -UserEmail $item.GoogleObject.primaryEmail -Assignments $item.GoogleCurrentLicenses
-                }
             }
             if ($googleBatchRequests.Count -gt 0) {
                 $batchResponses = Invoke-GoogleBatchRequest -Requests $googleBatchRequests
                 Add-IDBridgeGoogleBatchResult -Action GroupRemove -Requests $googleBatchRequests -Responses $batchResponses -IdentityMap $identityMap
+            }
+
+            #Remove paid licenses from users archived on an earlier run (never on ForceDisable; on by default)
+            #Not in the deactivate run: Google refuses (412) the removal while the account is in an OU that
+            #auto-assigns the license, and refused it right after the archive + move to trash - on the
+            #settled account it succeeds. A failed removal is selected again next run.
+            foreach ($item in $GoogleUsersToRemoveLicense) {
+                Remove-IDBridgeGoogleUserLicense -UserEmail $item.GoogleObject.primaryEmail -Assignments $item.GoogleCurrentLicenses
             }
 
             #Update, Move, Rename Users (batched; any RemoveAlias pre-step runs immediately at collect time)

@@ -674,11 +674,20 @@ unarchived; `ForceDisable` suspends — the temporary block, never an archive), 
 **Params:** `-UserList`. **Predicate:** `(IDBActive=false OR ProvisionGoogle=false)` AND
 `GoogleCurrentUserSuspendedStatus=false` (that property is true when the account is suspended
 **or** archived, so pre-archive suspends are grandfathered). The deactivate step **archives**
-the account (base Education license self-releases). Logs the paid licenses the step will remove
-(from `GoogleCurrentLicenses`) — visible in ReadOnly runs. Also logs when the deactivate step
+the account (base Education license self-releases; paid licenses are removed on a later run —
+see `Get-GoogleUsersToRemoveLicense`). Also logs when the deactivate step
 will set the personID externalId: accounts matched by UPN+name have no externalId yet, and the
 update list only covers active users, so the deactivate write persists the link (otherwise the
 account would be re-matched every run). **Returns:** user objects.
+
+### `Get-GoogleUsersToRemoveLicense` 🔒 🧮
+**Params:** `-UserList`. **Predicate:** `(IDBActive=false OR ProvisionGoogle=false)` AND the
+Google account is **archived** AND it still holds paid licenses (`GoogleCurrentLicenses`).
+Logs the licenses by SKU name — visible in ReadOnly runs and as `RemoveLicense` Preview rows.
+Runs only while `enableLicenseRemoval` is on. Removal waits for a run after the deactivation:
+Google refuses it while the account is in an OU that auto-assigns the license, and refused it
+right after the archive + move to trash; a failed removal is selected again next run.
+Pre-archive suspends stay grandfathered. **Returns:** user objects.
 
 ### `Get-GoogleUserGroupsToUpdate` 🔒 🧮
 **Params:** `-UserList`, `-GoogleGroups` (nullable). Diffs proposed vs current groups
@@ -778,7 +787,9 @@ token lacks it). Prints the share-the-sheets checklist. **Returns:**
 **Params:** `-UserEmail` (the Licensing API user key), `-Assignments` (the user's license
 assignments from the target snapshot, `GoogleCurrentLicenses`; empty = no-op). One DELETE
 per assignment, logging every removal by SKU name; per-assignment errors are logged and
-don't stop the rest. Called by `Invoke-IDBridge` on the full deactivate (trash) step (on when the config key is
+don't stop the rest; an error line carries Google's reason from the response body (e.g. which
+precondition a 412 failed). Called by `Invoke-IDBridge` for the users
+`Get-GoogleUsersToRemoveLicense` selected — archived on an earlier run (on when the config key is
 absent; the shipped config template sets `enableLicenseRemoval = $false`) — never on
 `ForceDisable` updates.
 License discovery happens in `Get-TargetDataGoogle`, so ReadOnly runs show what would be
