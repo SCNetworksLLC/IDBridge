@@ -7,6 +7,8 @@ a calendar scheme `YY.M.D.build` (see [CONTRIBUTING.md](CONTRIBUTING.md#versioni
 
 ## [Unreleased]
 
+## [26.12.7.0] - 2026-12-07
+
 ### Fixed
 - **One person's bad source data no longer fails the whole run.** At a site, Infinite Campus
   returned a student with no student number (the OneRoster `identifier`, used as the
