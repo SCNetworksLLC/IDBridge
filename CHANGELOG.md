@@ -7,6 +7,8 @@ a calendar scheme `YY.M.D.build` (see [CONTRIBUTING.md](CONTRIBUTING.md#versioni
 
 ## [Unreleased]
 
+## [26.12.7.1] - 2026-12-07
+
 ### Fixed
 - **Google paid licenses are removed on a run after the deactivation, so the removal no
   longer fails.** The deactivate step archived the account, moved it to the trash OU and
